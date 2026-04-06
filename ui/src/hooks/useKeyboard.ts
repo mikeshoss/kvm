@@ -16,6 +16,7 @@ import {
 import { useHidRpc } from "@/hooks/useHidRpc";
 import { JsonRpcResponse, useJsonRpc } from "@/hooks/useJsonRpc";
 import { hidKeyToModifierMask, keys, modifiers } from "@/keyboardMappings";
+import { KeyboardLayout } from "@/keyboardLayouts";
 import { sleep } from "@/utils";
 
 const MACRO_RESET_KEYBOARD_STATE = {
@@ -31,6 +32,54 @@ export interface MacroStep {
 }
 
 export type MacroSteps = MacroStep[];
+
+/**
+ * Converts a text string into a sequence of MacroSteps using the given keyboard layout.
+ * Each character is normalized to NFC, looked up in the layout's chars map,
+ * and converted into the appropriate key presses (including accent keys and dead keys).
+ */
+export function textToMacroSteps(text: string, keyboard: KeyboardLayout, delay: number): MacroStep[] {
+  const macroSteps: MacroStep[] = [];
+
+  for (const char of text) {
+    const normalizedChar = char.normalize("NFC");
+    const keyprops = keyboard.chars[normalizedChar];
+    if (!keyprops) continue;
+
+    const { key, shift, altRight, deadKey, accentKey } = keyprops;
+    if (!key) continue;
+
+    // if this is an accented character, we need to send that accent FIRST
+    if (accentKey) {
+      const accentModifiers: string[] = [];
+      if (accentKey.shift) accentModifiers.push("ShiftLeft");
+      if (accentKey.altRight) accentModifiers.push("AltRight");
+
+      macroSteps.push({
+        keys: [String(accentKey.key)],
+        modifiers: accentModifiers.length > 0 ? accentModifiers : null,
+        delay,
+      });
+    }
+
+    // now send the actual key
+    const modifiersList: string[] = [];
+    if (shift) modifiersList.push("ShiftLeft");
+    if (altRight) modifiersList.push("AltRight");
+
+    macroSteps.push({
+      keys: [String(key)],
+      modifiers: modifiersList.length > 0 ? modifiersList : null,
+      delay,
+    });
+
+    // if what was requested was a dead key, we need to send an unmodified space to emit
+    // just the accent character
+    if (deadKey) macroSteps.push({ keys: ["Space"], modifiers: null, delay });
+  }
+
+  return macroSteps;
+}
 
 export default function useKeyboard() {
   const { send } = useJsonRpc();
